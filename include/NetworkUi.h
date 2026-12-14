@@ -8,6 +8,7 @@
 #include "Events.h"
 #include "Storage.h"
 #include "HaBridge.h"
+#include "ApShutdownTimer.h"
 
 extern std::atomic<bool> otaActive;
 extern std::atomic<bool> otaLightReady;
@@ -30,6 +31,9 @@ private:
     uint32_t connectAt_ = 0, lastAttempt_ = 0, disconnectedAt_ = 0;
     uint32_t stableAt_ = 0;
     Job saveJob_, restartJob_;
+    ApShutdownTimer apShutdown_{networkLoop.async,
+        [this] { return stationConnected() && !candidate_ && !otaActive.load(); },
+        [this] { return stopAp(); }};
     String apName_, candidateSsid_, candidatePassword_;
     String wifiPassEdit_, mqttPassEdit_, apPassEdit_, webPassEdit_, otaPassEdit_;
     String status_ = "Готово", scanOptions_ = "Сначала нажмите Поиск";
@@ -40,6 +44,8 @@ private:
     void update(sets::Updater& u);
     bool submit(LightSettings next);
     void startAp();
+    bool stopAp();
+    bool stationConnected() const;
     void connectWifi(const String& ssid, const String& password);
     void applyWifi();
     void pollWifi();

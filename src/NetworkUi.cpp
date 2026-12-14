@@ -22,7 +22,7 @@ void NetworkUi::begin(LightSettings light, NetworkConfig network) {
     net_ = draft_ = network;
     if (!storage_.begin()) status_ = "Ошибка открытия NVS: настройки не сохраняются";
     WiFi.persistent(false);
-    WiFi.mode(WIFI_AP_STA);
+    WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(false);
     WiFi.setHostname(net_.hostname.c_str());
     char suffix[9];
@@ -107,12 +107,29 @@ void NetworkUi::scheduleRestart(int delayMs) {
 
 void NetworkUi::startAp() {
     if (apStarted_) return;
+    if (!WiFi.mode(WIFI_AP_STA)) { message("Не удалось включить режим AP"); return; }
     apStarted_ = WiFi.softAP(apName_.c_str(), net_.apPassword.c_str());
     if (apStarted_) message("Точка доступа: " + apName_ + ", http://192.168.4.1");
     else message("Не удалось открыть точку доступа");
 }
 
+bool NetworkUi::stopAp() {
+    // Drop only the AP interface; keep STA, MQTT and OTA reachable via the router.
+    if (!WiFi.mode(WIFI_STA)) {
+        message("Не удалось отключить режим AP. Повтор через 10 секунд");
+        return false;
+    }
+    apStarted_ = false;
+    message("Точка доступа выключена. Адрес через роутер: " + WiFi.localIP().toString());
+    return true;
+}
+
+bool NetworkUi::stationConnected() const {
+    return WiFi.status() == WL_CONNECTED && (!candidate_ || WiFi.SSID() == candidateSsid_);
+}
+
 void NetworkUi::connectWifi(const String& ssid, const String& password) {
+    apShutdown_.reset();
     WiFi.disconnect(false, false);
     WiFi.begin(ssid.c_str(), password.c_str());
     connecting_ = true;
@@ -140,7 +157,9 @@ void NetworkUi::applyWifi() {
 
 void NetworkUi::pollWifi() {
     const uint32_t now = millis();
-    if (WiFi.status() == WL_CONNECTED && (!candidate_ || WiFi.SSID() == candidateSsid_)) {
+    const bool connected = stationConnected();
+    apShutdown_.update(connected && (WiFi.getMode() & WIFI_AP));
+    if (connected) {
         disconnectedAt_ = 0;
         if (!stableAt_) stableAt_ = now;
         if (connecting_ && uint32_t(now - stableAt_) >= 2000) {
@@ -162,6 +181,7 @@ void NetworkUi::pollWifi() {
         }
         return;
     }
+    stableAt_ = 0;
     if (!disconnectedAt_) disconnectedAt_ = now;
     if (!net_.ssid.length() || uint32_t(now - disconnectedAt_) >= 60000) startAp();
     if (connecting_ && uint32_t(now - connectAt_) >= 20000) {

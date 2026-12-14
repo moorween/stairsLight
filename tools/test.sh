@@ -24,6 +24,6 @@ if [ ! -f "$subjectlab/src/Async.cpp" ]; then
     exit 1
 fi
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
-    "$@" -Itest/support -I"$subjectlab/src" test/test_async.cpp "$subjectlab/src/Async.cpp" \
+    "$@" -Iinclude -Itest/support -I"$subjectlab/src" test/test_async.cpp "$subjectlab/src/Async.cpp" \
     -o .test-build/test_async
 .test-build/test_async

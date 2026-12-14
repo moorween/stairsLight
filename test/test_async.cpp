@@ -1,4 +1,5 @@
 #include <Async.h>
+#include "ApShutdownTimer.h"
 #include <cassert>
 #include <iostream>
 
@@ -96,12 +97,102 @@ void restartAndStepTestCancellation() {
     tickAt(timers, 5000);
     assert(step == -1 && reboots == 1);
 }
+
+void apStopsAfterTenSeconds() {
+    now = 100;
+    Async timers;
+    bool station = true, ap = true;
+    int stops = 0;
+    ApShutdownTimer shutdown(timers, [&] { return station; }, [&] {
+        ap = false; ++stops; return true;
+    });
+    shutdown.update(station && ap);
+    // Repeated polling must not keep pushing the deadline into the future.
+    for (unsigned long t = 200; t < 10100; t += 100) {
+        now = t; shutdown.update(station && ap); timers.tick();
+        assert(stops == 0 && ap);
+    }
+    tickAt(timers, 10100);
+    assert(stops == 1 && !ap && station);
+    shutdown.update(station && ap);
+    tickAt(timers, 30000);
+    assert(stops == 1 && timers.size() == 0);
+}
+
+void apDisconnectCancelsAndReconnectRestarts() {
+    now = 100;
+    Async timers;
+    bool station = true;
+    int stops = 0;
+    ApShutdownTimer shutdown(timers, [&] { return station; }, [&] { ++stops; return true; });
+    shutdown.update(true);
+    now = 5000;
+    station = false; shutdown.update(false);
+    tickAt(timers, 10100);
+    assert(stops == 0);
+    now = 11000;
+    station = true; shutdown.update(true);
+    tickAt(timers, 20999);
+    assert(stops == 0);
+    tickAt(timers, 21000);
+    assert(stops == 1);
+}
+
+void apLiveCheckAndCredentialChange() {
+    now = 100;
+    Async timers;
+    bool station = true, candidate = false;
+    int stops = 0;
+    ApShutdownTimer shutdown(timers, [&] { return station && !candidate; }, [&] { ++stops; return true; });
+    shutdown.update(true);
+    station = false; // Link lost after the last poll, just before the callback.
+    tickAt(timers, 10100);
+    assert(stops == 0 && timers.size() == 0);
+    station = true;
+    shutdown.update(true);
+    now = 15000;
+    shutdown.reset(); // connectWifi() starts another attempt while AP stays up.
+    candidate = true;
+    shutdown.update(true);
+    tickAt(timers, 20100);
+    assert(stops == 0);
+    tickAt(timers, 25000);
+    assert(stops == 0); // Pending Wi-Fi validation must never close provisioning.
+    candidate = false;
+    shutdown.update(true);
+    tickAt(timers, 34999);
+    assert(stops == 0);
+    tickAt(timers, 35000);
+    assert(stops == 1);
+}
+
+void apFailureRetryAndLifetime() {
+    now = 100;
+    Async timers;
+    int attempts = 0;
+    {
+        ApShutdownTimer shutdown(timers, [] { return true; }, [&] { return ++attempts == 2; });
+        shutdown.update(true);
+        tickAt(timers, 10100);
+        assert(attempts == 1 && timers.size() == 1);
+        tickAt(timers, 20100);
+        assert(attempts == 2 && timers.size() == 0);
+        shutdown.reset(); shutdown.update(true);
+        assert(timers.size() == 1);
+    }
+    tickAt(timers, 40100);
+    assert(attempts == 2 && timers.size() == 0);
+}
 }
 
 unsigned long millis() { return now; }
 
 int main() {
     periodicTasks(); saveAfterLastEdit(); retryFromSaveCallback(); restartAndStepTestCancellation();
+    apStopsAfterTenSeconds(); apDisconnectCancelsAndReconnectRestarts();
+    apLiveCheckAndCredentialChange(); apFailureRetryAndLifetime();
     std::cout << "PASS: subjectLab Async periods, delayed loop, save debounce/cancellation,\n"
                  "retry from callback, restart replacement, step test cancellation\n";
+    std::cout << "PASS: AP stops after 10s, disconnect cancels, reconnect restarts,\n"
+                 "live link/credentials check, shutdown retry and timer lifetime\n";
 }
